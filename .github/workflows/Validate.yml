@@ -1,17 +1,32 @@
-name: Validate files
-on: 
-    push:
-    workflow_dispatch:
-jobs:
-  validate-file:
-    runs-on: ubuntu-latest
+name: Validate All Files and Code
 
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  validate-code:
+    runs-on: ubuntu-latest
     steps:
-      - name: get-repo-code
+      - name: Get repo code
         uses: actions/checkout@v4
 
-      - name: validate html file
-        run: test -f index.html
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
 
-      - name: validate js file
-        run: test -f script.js
+      - name: Check all HTML files and code
+        run: npx --yes htmlhint "**/*.html"
+
+      - name: Check all JS files and syntax
+        run: |
+          js_files=$(find . -name "*.js" -not -path "./node_modules/*")
+          if [ -z "$js_files" ]; then
+            echo "No JavaScript files found."
+            exit 0
+          fi
+          for file in $js_files; do
+            echo "Checking syntax: $file"
+            node --check "$file"
+          done
