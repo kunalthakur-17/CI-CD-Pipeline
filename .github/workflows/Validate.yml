@@ -1,5 +1,7 @@
 name: Validate files
-on: push
+on: 
+    push:
+    workflow_dispatch:
 jobs:
   validate-file:
     runs-on: ubuntu-latest
