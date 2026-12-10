@@ -1,14 +1,25 @@
-name: Validate All Files and Code
+name: Validate and Deploy
 
 on:
   push:
+    branches:
+      - main
   workflow_dispatch:
 
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
 jobs:
-  validate-code:
+  validate-and-build:
     runs-on: ubuntu-latest
     steps:
-      - name: Get repo code
+      - name: Get repository code
         uses: actions/checkout@v4
 
       - name: Setup Node.js
@@ -16,17 +27,89 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Check all HTML files and code
+      - name: Check HTML files
         run: npx --yes htmlhint "**/*.html"
 
-      - name: Check all JS files and syntax
+      - name: Check JavaScript and TypeScript syntax
+        shell: bash
         run: |
-          js_files=$(find . -name "*.js" -not -path "./node_modules/*")
+          js_files=$(find . -type f \( -name "*.js" -o -name "*.jsx" -o -name "*.ts" -o -name "*.tsx" \) \
+            -not -path "./node_modules/*" -not -path "./.git/*")
+
           if [ -z "$js_files" ]; then
-            echo "No JavaScript files found."
+            echo "No JavaScript or TypeScript files found."
             exit 0
           fi
-          for file in $js_files; do
+
+          while IFS= read -r file; do
             echo "Checking syntax: $file"
-            node --check "$file"
-          done
+            if [[ "$file" == *.js ]]; then
+              node --check "$file"
+            else
+              npx --yes esbuild@latest "$file" \
+                --bundle \
+                --external:* \
+                --format=esm \
+                --outfile=/tmp/esbuild-check.js
+            fi
+          done <<< "$js_files"
+
+      - name: Install npm dependencies
+        shell: bash
+        run: |
+          if [ -f package.json ]; then
+            if [ -f package-lock.json ]; then
+              npm ci
+            else
+              npm install
+            fi
+          else
+            echo "No package.json found; skipping npm install."
+          fi
+
+      - name: Run npm checks and build
+        if: hashFiles('package.json') != ''
+        env:
+          CI: true
+        run: |
+          npm run lint --if-present
+          npm test --if-present
+          npm run build --if-present
+
+      - name: Select deployment folder
+        id: site
+        shell: bash
+        run: |
+          if [ -d dist ]; then
+            artifact_path="dist"
+          elif [ -d build ]; then
+            artifact_path="build"
+          elif [ -d out ]; then
+            artifact_path="out"
+          elif [ -d public ]; then
+            artifact_path="public"
+          else
+            artifact_path="."
+          fi
+
+          echo "Deploying from: $artifact_path"
+          echo "artifact_path=$artifact_path" >> "$GITHUB_OUTPUT"
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ steps.site.outputs.artifact_path }}
+
+  deploy:
+    needs: validate-and-build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
